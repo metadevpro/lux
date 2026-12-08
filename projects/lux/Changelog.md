@@ -2,7 +2,12 @@
 
 ## Next
 
-## Version 1.0.0
+## Version 22.1.2
+
+- Update libs
+- Deprecated old builder: ng-packagr
+
+## Version 21.0.0
 
 - Migrated to ng21.
 - Adopted Semver. Use version 21.0.0 to pair mayor version with Angular.
