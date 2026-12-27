@@ -1,3 +1,4 @@
+import { fakeAsync, flush, tick } from '@angular/core/testing';
 import { createComponentFactory, Spectator } from '@ngneat/spectator';
 import { Observable, of } from 'rxjs';
 import { delay } from 'rxjs/operators';
@@ -70,6 +71,112 @@ describe('AutoCompleteComponent', () => {
       ];
       expect(selectElement(list, 'xyz')).toBe(list[0]);
     });
+  });
+
+  describe('disabled state', () => {
+    it('hides the dropdown even when there is no selection', fakeAsync(() => {
+      const empty = createComponent({ props: { disabled: true } });
+      tick();
+      const input: HTMLInputElement = empty.query('input')!;
+      expect(input.disabled).toBe(true);
+      expect(empty.query('.icon-dropdown')).toBeNull();
+    }));
+
+    it('shows the selection when the data source arrives after the value', fakeAsync(() => {
+      spectator.setInput('disabled', true);
+      component.writeValue('ES');
+      spectator.setInput('dataSource', [{ key: 'ES', label: 'Spain' }]);
+      tick();
+
+      const input: HTMLInputElement = spectator.query('input')!;
+      expect(input.disabled).toBe(true);
+      expect(input.value).toBe('Spain');
+      expect(spectator.query('.icon-dropdown, .icon-clear')).toBeNull();
+
+      spectator.setInput('disabled', false);
+      tick();
+      expect(input.disabled).toBe(false);
+      expect(spectator.query('.icon-clear')).not.toBeNull();
+    }));
+
+    it('closes the list without changing the selection when disabled by a form', fakeAsync(() => {
+      component.dataSource = [{ key: 0, label: 'Zero' }];
+      component.value = 0;
+      component.label = 'Z';
+      component.showCompletionList('Z');
+      tick(1);
+      expect(component.showCompletion()).toBe(true);
+
+      component.setDisabledState(true);
+      spectator.detectChanges();
+      tick();
+
+      const input: HTMLInputElement = spectator.query('input')!;
+      expect(input.value).toBe('Zero');
+      expect(input.getAttribute('aria-expanded')).toBe('false');
+      expect(spectator.query('.icon-dropdown, .icon-clear')).toBeNull();
+      input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape' }));
+      expect(component.value).toBe(0);
+    }));
+
+    it('allows label resolution but ignores pending suggestions after disabling', fakeAsync(() => {
+      component.instance = {};
+      component.populateFunction = (): Observable<DataSource<string, string>> =>
+        of([{ key: 'a', label: 'Alpha' }]).pipe(delay(5));
+      component.resolveLabelsFunction = (
+        _,
+        [key]
+      ): Observable<DataSource<string, string>> =>
+        key === 'a'
+          ? of([{ key, label: 'Alpha' }]).pipe(delay(5))
+          : of([{ key, label: 'Beta' }]).pipe(delay(1));
+      component.value = 'a';
+      component.showCompletionList('al');
+      tick(1);
+      expect(component.showSpinner()).toBe(true);
+
+      component.setDisabledState(true);
+      component.writeValue('b');
+      tick(5);
+      spectator.detectChanges();
+      tick();
+
+      const input: HTMLInputElement = spectator.query('input')!;
+      expect(input.value).toBe('Beta');
+      expect(component.showSpinner()).toBe(false);
+      expect(component.showCompletion()).toBe(false);
+    }));
+
+    it('does not commit a pending blur over a custom value', fakeAsync(() => {
+      component.canAddNewValues = true;
+      component.dataSource = [];
+      component.value = 'Custom';
+      component.label = 'Partial edit';
+      component.onLostFocus(component.label);
+      component.setDisabledState(true);
+      spectator.detectChanges();
+      flush();
+
+      const input: HTMLInputElement = spectator.query('input')!;
+      expect(input.value).toBe('Custom');
+      expect(component.value).toBe('Custom');
+    }));
+
+    it('cancels a pending keyboard selection even if re-enabled', fakeAsync(() => {
+      component.instance = {};
+      component.populateFunction = (): Observable<DataSource<string, string>> =>
+        of([{ key: 'b', label: 'Beta' }]).pipe(delay(5));
+      component.value = 'a';
+      component.onKeypress(
+        new KeyboardEvent('keypress', { key: 'Enter' }),
+        'b'
+      );
+      component.setDisabledState(true);
+      component.setDisabledState(false);
+      tick(5);
+
+      expect(component.value).toBe('a');
+    }));
   });
 
   describe('appendTo functionality', () => {

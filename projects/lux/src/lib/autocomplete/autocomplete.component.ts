@@ -23,15 +23,15 @@ import {
   ValidationErrors,
   Validator
 } from '@angular/forms';
-import { Observable, of } from 'rxjs';
-import { debounceTime, first, map } from 'rxjs/operators';
+import { Observable, of, Subject, timer } from 'rxjs';
+import { debounceTime, first, map, switchMap, takeUntil } from 'rxjs/operators';
 import {
   DataSource,
   DataSourceItem,
   DecoratedDataSource,
   DecoratedDataSourceItem
 } from '../datasource';
-import { isInitialAndEmpty } from '../helperFns';
+import { hasValue, isInitialAndEmpty } from '../helperFns';
 
 export const LOST_FOCUS_TIME_WINDOW_MS = 200; // ms
 @Component({
@@ -65,6 +65,8 @@ export class AutocompleteComponent
   @ViewChild('completeDiv', { static: true }) completeDiv!: ElementRef;
 
   private _dataSource!: DataSource<any, string>;
+  private _disabled: boolean | null = null;
+  private readonly cancelCompletion = new Subject<void>();
   private _placeholder!: string;
   private _value: any;
   private lostFocusHandled = true;
@@ -85,7 +87,29 @@ export class AutocompleteComponent
   @Output() dataSourceChange = new EventEmitter<DataSource<any, string>>();
 
   @Input() public inputId!: string;
-  @Input() public disabled: boolean | null = null;
+  @Input()
+  get disabled(): boolean | null {
+    return this._disabled;
+  }
+  set disabled(disabled: boolean | null) {
+    if (this._disabled === disabled) {
+      return;
+    }
+    this._disabled = disabled;
+    if (disabled) {
+      // Discard any partial search text and show the selected value again.
+      if (this.dataSource || this.showCompletion() || this.showSpinner()) {
+        this.completeLabel();
+      }
+      // Cancel user actions, but allow the current value's label to resolve.
+      this.cancelCompletion.next();
+      this.lostFocusHandled = true;
+      this.showCompletion.set(false);
+      this.focusItem.set(null);
+      this.completionList.set([]);
+    }
+    this.cd.markForCheck();
+  }
   @Input() public readonly: boolean | null = null;
   @Input() label = '';
   /** If canAddNewValues, user can type items not present in the data-source. */
@@ -117,6 +141,9 @@ export class AutocompleteComponent
   }
   set dataSource(v: DataSource<any, string>) {
     this._dataSource = v;
+    if (this.disabled && v && hasValue(this.value)) {
+      this.completeLabel();
+    }
     this.dataSourceChange.emit(v);
   }
   @Input() required = false;
@@ -181,19 +208,27 @@ export class AutocompleteComponent
   // End of Validator interface
 
   clear(): void {
+    if (this.disabled) {
+      return;
+    }
     this.value = null;
     this.toggleCompletion(this.keepOpenAfterDelete, '');
   }
 
   private completeLabel(): void {
-    if (this.value) {
+    const key = this.value;
+    if (hasValue(key)) {
+      const fallback = this.canAddNewValues ? String(key) : '';
       if (this.dataSource) {
-        this.label = findLabelForId(this.dataSource, this.value) || '';
+        this.label = findLabelForId(this.dataSource, key) ?? fallback;
       } else if (this.instance && this.resolveLabelsFunction) {
-        this.resolveLabelsFunction(this.instance, [this.value])
+        this.resolveLabelsFunction(this.instance, [key])
           .pipe(debounceTime(1), first())
           .subscribe((data) => {
-            this.label = findLabelForId(data, this.value) || '';
+            if (this.value !== key || this.dataSource) {
+              return;
+            }
+            this.label = findLabelForId(data, key) ?? fallback;
             // `label` stays a plain @Input (bound with [(ngModel)], which
             // signals don't plug into directly) - it is the one write in this
             // file not covered by a signal, so it still needs an explicit
@@ -218,6 +253,7 @@ export class AutocompleteComponent
   }
 
   ngOnDestroy(): void {
+    this.cancelCompletion.next();
     this.removeDropdownFromContainer();
   }
 
@@ -363,6 +399,9 @@ export class AutocompleteComponent
     this.ensureItemVisible(index);
   }
   onLostFocus(label: string): void {
+    if (this.disabled) {
+      return;
+    }
     this.lostFocusHandled = false;
     this.t0 = performance.now();
     // console.log('Init LostFocus');
@@ -397,6 +436,9 @@ export class AutocompleteComponent
     }, LOST_FOCUS_TIME_WINDOW_MS);
   }
   complete(item: DataSourceItem<Record<string, unknown>, string> | null): void {
+    if (this.disabled) {
+      return;
+    }
     if (!this.lostFocusHandled) {
       this.lostFocusHandled = true; // prevent a previous lostFocus to trigger a side effect
       const ellapsed = performance.now() - this.t0;
@@ -436,7 +478,7 @@ export class AutocompleteComponent
       this.showCompletionList(label ?? '');
     } else {
       this.showCompletion.set(false);
-      if (this.canAddNewValues) {
+      if (!this.disabled && this.canAddNewValues) {
         this.syncCustomValue(this.label);
         return;
       }
@@ -466,6 +508,9 @@ export class AutocompleteComponent
   }
   /** Pick selection based on text filtering (ingnores drowdown state) */
   private pickSelectionOrFirstMatch(text: string): void {
+    if (this.disabled) {
+      return;
+    }
     if (this.canAddNewValues) {
       this.syncCustomValue(text);
       return;
@@ -494,19 +539,23 @@ export class AutocompleteComponent
       return;
     }
     this.completionList.set([]);
-    this.computeCompletionList(source).subscribe((suggestions) => {
-      const candidate =
-        suggestions && suggestions.length > 0 ? suggestions[0] : null;
-      this.complete(candidate);
-    });
+    this.computeCompletionList(source)
+      .pipe(takeUntil(this.cancelCompletion))
+      .subscribe((suggestions) => this.complete(suggestions[0] ?? null));
   }
   public showCompletionList(text: string): void {
+    if (this.disabled) {
+      return;
+    }
     this.setSameWidth();
     const useSpinner = this.hasExternalDataSource();
     this.spinnerVisibility(useSpinner, true);
-    setTimeout(() => {
-      // for spinner to be shown
-      this.computeCompletionList(text).subscribe({
+    timer(1) // allow the spinner to be shown
+      .pipe(
+        switchMap(() => this.computeCompletionList(text)),
+        takeUntil(this.cancelCompletion)
+      )
+      .subscribe({
         next: (cl) => {
           this.completionList.set(cl);
           this.focusItem.set(selectElement(cl, text));
@@ -520,7 +569,6 @@ export class AutocompleteComponent
           this.spinnerVisibility(useSpinner, false);
         }
       });
-    }, 1);
   }
 
   private spinnerVisibility(useSpinner: boolean, value: boolean): void {
