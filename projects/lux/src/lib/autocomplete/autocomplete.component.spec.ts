@@ -1,6 +1,6 @@
 import { fakeAsync, flush, tick } from '@angular/core/testing';
 import { createComponentFactory, Spectator } from '@ngneat/spectator';
-import { Observable, of } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
 import { delay } from 'rxjs/operators';
 import { DataSource } from '../datasource';
 import { AutocompleteComponent, selectElement } from './autocomplete.component';
@@ -73,7 +73,148 @@ describe('AutoCompleteComponent', () => {
     });
   });
 
+  describe('late label updates', () => {
+    beforeEach(() => {
+      component.instance = {};
+      component.resolveLabelsFunction = (): Observable<
+        DataSource<string, string>
+      > => of([{ key: 'a', label: 'Alpha' }]).pipe(delay(5));
+    });
+
+    const cases = [
+      { source: [{ key: 'a', label: 'Updated' }], expected: 'Updated' },
+      { source: [], expected: 'Alpha' }
+    ];
+    it.each(cases)(
+      'shows $expected on an enabled input when a source arrives during a lookup',
+      fakeAsync(({ source, expected }: (typeof cases)[number]) => {
+        component.writeValue('a');
+        spectator.setInput('dataSource', source);
+        tick(5);
+        spectator.detectChanges();
+        tick();
+
+        const input: HTMLInputElement = spectator.query('input')!;
+        expect(input.value).toBe(expected);
+      })
+    );
+
+    it.each(['al', ''])(
+      'keeps the draft %p through lookup and source updates until disabled',
+      fakeAsync((draft: string) => {
+        component.writeValue('a');
+        const input: HTMLInputElement = spectator.query('input')!;
+        spectator.typeInElement(draft, input);
+        tick(5);
+        spectator.detectChanges();
+        tick();
+        expect(input.value).toBe(draft);
+
+        spectator.setInput('dataSource', [
+          { key: 'a', label: 'Alpha updated' }
+        ]);
+        tick();
+        expect(input.value).toBe(draft);
+        spectator.setInput('disabled', true);
+        tick();
+        expect(input.value).toBe('Alpha updated');
+      })
+    );
+
+    it('ignores a stale lookup after switching away from a key and back', fakeAsync(() => {
+      component.writeValue('a');
+      component.writeValue('b');
+      component.resolveLabelsFunction = (): Observable<
+        DataSource<string, string>
+      > => of([{ key: 'a', label: 'Updated' }]);
+      component.writeValue('a');
+      tick(5);
+      expect(component.label).toBe('Updated');
+    }));
+  });
+
   describe('disabled state', () => {
+    it('keeps the label supplied by the host without a lookup', fakeAsync(() => {
+      component.writeValue('a');
+      spectator.setInput('label', 'Manual label');
+      tick();
+      const input: HTMLInputElement = spectator.query('input')!;
+      expect(input.value).toBe('Manual label');
+      spectator.setInput('disabled', true);
+      tick();
+      expect(input.value).toBe('Manual label');
+    }));
+
+    it.each(['true', 1])(
+      'disables the input for a truthy binding %p',
+      fakeAsync((disabled: string | number) => {
+        spectator.fixture.componentRef.setInput('disabled', disabled);
+        spectator.detectChanges();
+        tick();
+
+        const input: HTMLInputElement = spectator.query('input')!;
+        expect(input.disabled).toBe(true);
+        expect(spectator.query('.icon-dropdown, .icon-clear')).toBeNull();
+      })
+    );
+
+    it.each(['absent', 'failing'])(
+      'restores a selection from populateFunction when the resolver is %s',
+      fakeAsync((resolver: string) => {
+        component.instance = {};
+        if (resolver === 'failing') {
+          component.resolveLabelsFunction = (): Observable<never> =>
+            throwError(() => new Error('Label lookup failed'));
+        }
+        component.populateFunction = (): Observable<
+          DataSource<string, string>
+        > => of([{ key: 'a', label: 'Alpha' }]);
+        component.showCompletionList('a');
+        tick(1);
+        spectator.detectChanges();
+        spectator.click('.lux-completion-item');
+        tick();
+
+        const input: HTMLInputElement = spectator.query('input')!;
+        expect(input.value).toBe('Alpha');
+        spectator.typeInElement('al', input);
+        expect(component.label).toBe('al');
+        spectator.setInput('disabled', true);
+        tick();
+        expect(input.value).toBe('Alpha');
+        expect(component.value).toBe('a');
+
+        component.writeValue('b');
+        spectator.detectChanges();
+        tick();
+        expect(input.value).toBe('');
+      })
+    );
+
+    it('restores the resolved label after a failed suggestion search', fakeAsync(() => {
+      component.instance = {};
+      component.populateFunction = (): Observable<never> =>
+        throwError(() => new Error('Search failed'));
+      component.resolveLabelsFunction = (): Observable<
+        DataSource<string, string>
+      > => of([{ key: 'a', label: 'Alpha' }]);
+      component.writeValue('a');
+      spectator.detectChanges();
+      tick();
+
+      const input: HTMLInputElement = spectator.query('input')!;
+      expect(input.value).toBe('Alpha');
+      spectator.typeInElement('al', input);
+      component.showCompletionList('al');
+      tick(1);
+      expect(component.showSpinner()).toBe(false);
+      expect(component.showCompletion()).toBe(false);
+      spectator.setInput('disabled', true);
+      tick();
+      expect(input.value).toBe('Alpha');
+      expect(component.value).toBe('a');
+    }));
+
     it('hides the dropdown even when there is no selection', fakeAsync(() => {
       const empty = createComponent({ props: { disabled: true } });
       tick();

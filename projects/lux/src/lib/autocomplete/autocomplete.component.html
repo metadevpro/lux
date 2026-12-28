@@ -5,7 +5,7 @@
       [id]="inputId"
       [(ngModel)]="label"
       [placeholder]="placeholder"
-      [disabled]="disabled === true"
+      [disabled]="!!disabled"
       [attr.readonly]="readonly || null"
       (keydown)="onKeydown($event, i0.value)"
       (keypress)="onKeypress($event, i0.value)"

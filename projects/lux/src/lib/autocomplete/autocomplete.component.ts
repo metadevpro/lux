@@ -7,10 +7,12 @@ import {
   forwardRef,
   inject,
   Input,
+  OnChanges,
   OnDestroy,
   OnInit,
   Output,
   signal,
+  SimpleChanges,
   ViewChild
 } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
@@ -23,8 +25,15 @@ import {
   ValidationErrors,
   Validator
 } from '@angular/forms';
-import { Observable, of, Subject, timer } from 'rxjs';
-import { debounceTime, first, map, switchMap, takeUntil } from 'rxjs/operators';
+import { EMPTY, Observable, of, Subject, Subscription, timer } from 'rxjs';
+import {
+  catchError,
+  debounceTime,
+  first,
+  map,
+  switchMap,
+  takeUntil
+} from 'rxjs/operators';
 import {
   DataSource,
   DataSourceItem,
@@ -53,7 +62,13 @@ export const LOST_FOCUS_TIME_WINDOW_MS = 200; // ms
   ]
 })
 export class AutocompleteComponent
-  implements ControlValueAccessor, Validator, OnInit, AfterViewInit, OnDestroy
+  implements
+    ControlValueAccessor,
+    Validator,
+    OnChanges,
+    OnInit,
+    AfterViewInit,
+    OnDestroy
 {
   private cd = inject(ChangeDetectorRef);
   private document = inject(DOCUMENT);
@@ -67,6 +82,9 @@ export class AutocompleteComponent
   private _dataSource!: DataSource<any, string>;
   private _disabled: boolean | null = null;
   private readonly cancelCompletion = new Subject<void>();
+  private labelLookup?: Subscription;
+  private selectedLabel?: string;
+  private searchText: string | null = null;
   private _placeholder!: string;
   private _value: any;
   private lostFocusHandled = true;
@@ -97,10 +115,7 @@ export class AutocompleteComponent
     }
     this._disabled = disabled;
     if (disabled) {
-      // Discard any partial search text and show the selected value again.
-      if (this.dataSource || this.showCompletion() || this.showSpinner()) {
-        this.completeLabel();
-      }
+      this.searchText = null;
       // Cancel user actions, but allow the current value's label to resolve.
       this.cancelCompletion.next();
       this.lostFocusHandled = true;
@@ -111,7 +126,19 @@ export class AutocompleteComponent
     this.cd.markForCheck();
   }
   @Input() public readonly: boolean | null = null;
-  @Input() label = '';
+  // A draft (including an empty string) takes precedence while editing.
+  // Late lookups can still update the selection behind it.
+  @Input()
+  get label(): string {
+    return (
+      this.searchText ??
+      this.selectedLabel ??
+      (this.canAddNewValues && hasValue(this.value) ? String(this.value) : '')
+    );
+  }
+  set label(text: string) {
+    this.searchText = text;
+  }
   /** If canAddNewValues, user can type items not present in the data-source. */
   @Input() canAddNewValues = false;
   /** After cleaning the selection should the completion list remain open or closed:
@@ -128,6 +155,11 @@ export class AutocompleteComponent
   }
   set value(v: any) {
     const initialAndEmpty = isInitialAndEmpty(this._value, v);
+    this.searchText = null;
+    if (this._value !== v) {
+      this.labelLookup?.unsubscribe();
+      this.selectedLabel = undefined;
+    }
     this._value = v;
     this.onChange(v);
     this.completeLabel();
@@ -141,7 +173,7 @@ export class AutocompleteComponent
   }
   set dataSource(v: DataSource<any, string>) {
     this._dataSource = v;
-    if (this.disabled && v && hasValue(this.value)) {
+    if (v && hasValue(this.value)) {
       this.completeLabel();
     }
     this.dataSourceChange.emit(v);
@@ -217,27 +249,37 @@ export class AutocompleteComponent
 
   private completeLabel(): void {
     const key = this.value;
-    if (hasValue(key)) {
-      const fallback = this.canAddNewValues ? String(key) : '';
-      if (this.dataSource) {
-        this.label = findLabelForId(this.dataSource, key) ?? fallback;
-      } else if (this.instance && this.resolveLabelsFunction) {
-        this.resolveLabelsFunction(this.instance, [key])
-          .pipe(debounceTime(1), first())
-          .subscribe((data) => {
-            if (this.value !== key || this.dataSource) {
-              return;
-            }
-            this.label = findLabelForId(data, key) ?? fallback;
-            // `label` stays a plain @Input (bound with [(ngModel)], which
-            // signals don't plug into directly) - it is the one write in this
-            // file not covered by a signal, so it still needs an explicit
-            // markForCheck() to reach the view in a zoneless host.
-            this.cd.markForCheck();
-          });
+    if (!hasValue(key)) {
+      return;
+    }
+    if (this.dataSource) {
+      const label = findLabelForId(this.dataSource, key);
+      // A partial list may not contain the key. Keep its lookup in that case.
+      if (label !== null) {
+        this.labelLookup?.unsubscribe();
+        this.selectedLabel = label;
       }
-    } else {
-      this.label = '';
+    } else if (this.instance && this.resolveLabelsFunction) {
+      this.labelLookup?.unsubscribe();
+      this.labelLookup = this.resolveLabelsFunction(this.instance, [key])
+        .pipe(
+          debounceTime(1),
+          first(),
+          catchError(() => EMPTY)
+        )
+        .subscribe((data) => {
+          this.selectedLabel = findLabelForId(data, key) ?? this.selectedLabel;
+          // Unlike signals, this ngModel binding needs a zoneless repaint.
+          this.cd.markForCheck();
+        });
+    }
+  }
+
+  ngOnChanges(changes: SimpleChanges): void {
+    // A host-provided label is a selection, unlike edits from [(ngModel)].
+    if (changes['label']) {
+      this.selectedLabel = changes['label'].currentValue;
+      this.searchText = null;
     }
   }
 
@@ -254,6 +296,7 @@ export class AutocompleteComponent
 
   ngOnDestroy(): void {
     this.cancelCompletion.next();
+    this.labelLookup?.unsubscribe();
     this.removeDropdownFromContainer();
   }
 
@@ -458,10 +501,9 @@ export class AutocompleteComponent
     }
     if (item !== null) {
       this.value = item.key;
-      this.label = item.label;
+      this.selectedLabel = item.label;
     } else {
       this.value = null;
-      this.label = '';
     }
     this.toggleCompletion(false, null);
     this.markAsTouched();
@@ -504,7 +546,7 @@ export class AutocompleteComponent
   }
   private syncCustomValue(text: string): void {
     this.value = text;
-    this.label = text;
+    this.selectedLabel = text;
   }
   /** Pick selection based on text filtering (ingnores drowdown state) */
   private pickSelectionOrFirstMatch(text: string): void {
