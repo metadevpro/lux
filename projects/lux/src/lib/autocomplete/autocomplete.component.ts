@@ -204,6 +204,8 @@ export class AutocompleteComponent
 
   writeValue(value: any): void {
     this.value = value;
+    // `label` is not a signal, and a form write changes no input of this view.
+    this.cd.markForCheck();
   }
 
   registerOnChange(onChange: any): void {

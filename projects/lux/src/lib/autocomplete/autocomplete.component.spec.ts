@@ -2,6 +2,9 @@ import { fakeAsync, flush, tick } from '@angular/core/testing';
 import { createComponentFactory, Spectator } from '@ngneat/spectator';
 import { Observable, of, throwError } from 'rxjs';
 import { delay } from 'rxjs/operators';
+import { TestBed } from '@angular/core/testing';
+import { FormControl, ReactiveFormsModule } from '@angular/forms';
+import { Component } from '@angular/core';
 import { DataSource } from '../datasource';
 import { AutocompleteComponent, selectElement } from './autocomplete.component';
 
@@ -419,5 +422,77 @@ describe('AutoCompleteComponent', () => {
 
       expect(component.label).toBe('Alpha');
     });
+  });
+});
+
+@Component({
+  imports: [AutocompleteComponent, ReactiveFormsModule],
+  template: `<lux-autocomplete
+    [formControl]="control"
+    [dataSource]="dataSource"
+  />`
+})
+class ReactiveFormHostComponent {
+  control = new FormControl<string | null>('a');
+  dataSource: DataSource<string, string> = [
+    { key: 'a', label: 'Alpha' },
+    { key: 'b', label: 'Beta' }
+  ];
+}
+
+// The form writes the value without changing any input of the autocomplete, so
+// nothing but writeValue() itself can schedule the repaint.
+describe('AutocompleteComponent in a reactive form', () => {
+  const setup = async (): Promise<{
+    control: FormControl<string | null>;
+    input: HTMLInputElement;
+    render: () => Promise<void>;
+  }> => {
+    const fixture = TestBed.createComponent(ReactiveFormHostComponent);
+    const render = async (): Promise<void> => {
+      // The inner ngModel writes asynchronously and marks the view dirty again.
+      // A second pass settles it, so a leftover mark can't hide a missing one.
+      for (let pass = 0; pass < 2; pass++) {
+        fixture.detectChanges();
+        await fixture.whenStable();
+      }
+    };
+    await render();
+    return {
+      control: fixture.componentInstance.control,
+      input: fixture.nativeElement.querySelector('input'),
+      render
+    };
+  };
+
+  it('repaints the label after setValue()', async () => {
+    const { control, input, render } = await setup();
+    expect(input.value).toBe('Alpha');
+
+    control.setValue('b');
+    await render();
+    expect(input.value).toBe('Beta');
+  });
+
+  it('clears the label after reset()', async () => {
+    const { control, input, render } = await setup();
+    expect(input.value).toBe('Alpha');
+
+    control.reset();
+    await render();
+    expect(input.value).toBe('');
+  });
+
+  it('clears unmatched text after reset()', async () => {
+    const { control, input, render } = await setup();
+    control.setValue(null);
+    await render();
+    input.value = 'zzz';
+    input.dispatchEvent(new Event('input'));
+    await render();
+
+    control.reset();
+    await render();
+    expect(input.value).toBe('');
   });
 });
