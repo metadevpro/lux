@@ -5,7 +5,7 @@
       [id]="inputId"
       [(ngModel)]="label"
       [placeholder]="placeholder"
-      [attr.disabled]="disabled || null"
+      [disabled]="!!disabled"
       [attr.readonly]="readonly || null"
       (keydown)="onKeydown($event, i0.value)"
       (keypress)="onKeypress($event, i0.value)"
@@ -22,7 +22,7 @@
       attr.aria-owns="{{ inputId + '_list' }}"
       [attr.aria-activedescendant]="selectedOption"
     />
-    @if (canAddNewValues) {
+    @if (!disabled && canAddNewValues) {
       <div class="icon-suggestions"></div>
     }
     @if (showSpinner()) {
@@ -35,7 +35,7 @@
         aria-label="Clear"
         (click)="clear()"
       ></button>
-    } @else {
+    } @else if (!disabled) {
       <div
         class="icon-dropdown"
         (click)="toggleCompletion(!showCompletion(), i0.value)"
