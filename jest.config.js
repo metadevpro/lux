@@ -49,7 +49,7 @@ const config = {
   setupFilesAfterEnv: ['<rootDir>/setup-jest.ts'],
 
   // The test environment that will be used for testing
-  testEnvironment: 'jsdom'
+  testEnvironment: 'jest-preset-angular/environments/jest-jsdom-env'
 };
 
 module.exports = config;

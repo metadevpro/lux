@@ -43,36 +43,42 @@
   },
   "private": true,
   "dependencies": {
-    "@angular/common": "^22.3.2",
-    "@angular/compiler": "22.3.2",
-    "@angular/core": "22.3.2",
-    "@angular/forms": "^22.3.2",
-    "@angular/platform-browser": "^22.3.2",
-    "@angular/router": "^22.3.2",
+    "@angular/common": "^22.3.4",
+    "@angular/compiler": "22.3.4",
+    "@angular/core": "22.3.4",
+    "@angular/forms": "^22.3.4",
+    "@angular/platform-browser": "^22.3.4",
+    "@angular/router": "^22.3.4",
     "prismjs": "^1.30.0",
     "rxjs": "~7.8.2",
     "tslib": "^2.9.1",
-    "zone.js": "^0.16.3"
+    "zone.js": "^0.16.4"
   },
   "devDependencies": {
-    "@angular/animations": "^22.3.2",
-    "@angular/build": "22.3.0",
-    "@angular/cli": "^22.3.0",
-    "@angular/compiler-cli": "^22.3.2",
-    "@angular/platform-browser-dynamic": "22.3.2",
+    "@angular/animations": "^22.3.4",
+    "@angular/build": "22.3.2",
+    "@angular/cli": "^22.3.2",
+    "@angular/compiler-cli": "^22.3.4",
+    "@angular/platform-browser-dynamic": "22.3.4",
     "@eslint/js": "^10.0.1",
     "@ngneat/spectator": "^22.1.0",
     "@types/jest": "^30.0.0",
-    "@types/node": "^26.6.11",
-    "angular-eslint": "^22.8.0",
-    "eslint": "^10.16.0",
+    "@types/node": "^26.6.12",
+    "angular-eslint": "^22.9.0",
+    "eslint": "^10.17.0",
     "jest": "^30.5.2",
-    "jest-environment-jsdom": "^30.5.2",
-    "jest-preset-angular": "^17.0.3",
-    "prettier": "^3.10.2",
-    "ts-jest": "^29.4.15",
+    "jest-preset-angular": "^18.0.0",
+    "jsdom": "^31.3.0",
+    "prettier": "^3.10.3",
+    "ts-jest": "^29.4.16",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.75.0"
+    "typescript-eslint": "^8.79.0"
+  },
+  "overrides": {
+    "glob": "^15.0.20",
+    "test-exclude": {
+      "minimatch": "^11.0.31"
+    }
   },
   "allowScripts": {
     "@parcel/watcher@2.6.0": true,
